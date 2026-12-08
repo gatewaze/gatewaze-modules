@@ -70,12 +70,35 @@ function execGit(args: string[], opts: { cwd?: string; env?: Record<string, stri
  * `https://x-access-token:<token>@github.com/org/repo.git`. Leaves
  * non-github / non-https URLs unchanged so SSH URLs (`git@github.com:...`)
  * fall through to the user's ssh-agent / known deploy key.
+ *
+ * The theme URL is admin-configurable, so the token is attached ONLY
+ * when the parsed host is exactly github.com on the default port.
+ * Any other host would receive the platform's token in the clone
+ * request.
  */
 export function injectTokenInUrl(url: string, token: string | undefined): string {
   if (!token) return url;
-  if (!url.startsWith('https://')) return url;
-  if (url.includes('@')) return url; // already has credentials
-  return url.replace('https://', `https://x-access-token:${token}@`);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url; // scp-style ssh (`git@github.com:org/repo.git`) and other non-URLs
+  }
+  if (parsed.protocol !== 'https:') return url;
+  if (parsed.hostname !== 'github.com' || parsed.port !== '') return url;
+  if (parsed.username || parsed.password) return url; // already has credentials
+  parsed.username = 'x-access-token';
+  parsed.password = token;
+  return parsed.toString();
+}
+
+/**
+ * Strip the token from text that may echo the clone URL (git prints
+ * the remote URL, credentials included, in some failure messages).
+ */
+export function redactToken(text: string, token: string | undefined): string {
+  if (!token) return text;
+  return text.split(token).join('***').split(encodeURIComponent(token)).join('***');
 }
 
 /**
@@ -136,7 +159,7 @@ export async function applyThemeOverlay(
       { spawnFn: opts.spawnFn },
     );
     if (clone.exitCode !== 0) {
-      throw new Error(`theme_clone_failed: ${clone.stderr.trim()}`);
+      throw new Error(`theme_clone_failed: ${redactToken(clone.stderr.trim(), token)}`);
     }
     const rev = await execGit(['rev-parse', 'HEAD'], { cwd: tmpDir, spawnFn: opts.spawnFn });
     const clonedSha = rev.stdout.trim();

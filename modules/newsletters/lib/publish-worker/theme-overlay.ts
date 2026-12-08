@@ -83,13 +83,36 @@ function execGit(
  * Inject a token into an https github URL:
  *   `https://github.com/org/repo.git`
  *     -> `https://x-access-token:<token>@github.com/org/repo.git`
- * Leaves non-https URLs unchanged.
+ * Leaves non-https and non-github URLs unchanged.
+ *
+ * The theme URL is admin-configurable, so the token is attached ONLY
+ * when the parsed host is exactly github.com on the default port.
+ * Any other host would receive the platform's token in the clone
+ * request.
  */
 export function injectTokenInUrl(url: string, token: string | undefined): string {
   if (!token) return url;
-  if (!url.startsWith('https://')) return url;
-  if (url.includes('@')) return url;
-  return url.replace('https://', `https://x-access-token:${token}@`);
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url; // scp-style ssh (`git@github.com:org/repo.git`) and other non-URLs
+  }
+  if (parsed.protocol !== 'https:') return url;
+  if (parsed.hostname !== 'github.com' || parsed.port !== '') return url;
+  if (parsed.username || parsed.password) return url; // already has credentials
+  parsed.username = 'x-access-token';
+  parsed.password = token;
+  return parsed.toString();
+}
+
+/**
+ * Strip the token from text that may echo the clone URL (git prints
+ * the remote URL, credentials included, in some failure messages).
+ */
+export function redactToken(text: string, token: string | undefined): string {
+  if (!token) return text;
+  return text.split(token).join('***').split(encodeURIComponent(token)).join('***');
 }
 
 async function walkFiles(rootDir: string): Promise<Array<[string, Buffer]>> {
@@ -121,6 +144,7 @@ export async function applyThemeOverlay(
   try {
     let env: Record<string, string> | undefined;
     let cloneUrl = theme.url;
+    let token: string | undefined;
 
     if (opts.themeDeployKey) {
       // SSH-with-deploy-key path: write the key out, point GIT_SSH_COMMAND at it.
@@ -131,7 +155,7 @@ export async function applyThemeOverlay(
           `ssh -i ${keyPath} -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o IdentitiesOnly=yes`,
       };
     } else {
-      const token = opts.githubToken ?? process.env.GITHUB_TOKEN;
+      token = opts.githubToken ?? process.env.GITHUB_TOKEN;
       cloneUrl = injectTokenInUrl(theme.url, token);
     }
 
@@ -141,7 +165,7 @@ export async function applyThemeOverlay(
       { spawnFn: opts.spawnFn, env },
     );
     if (clone.exitCode !== 0) {
-      throw new Error(`theme_clone_failed: ${clone.stderr.trim()}`);
+      throw new Error(`theme_clone_failed: ${redactToken(clone.stderr.trim(), token)}`);
     }
 
     const rev = await execGit(['rev-parse', 'HEAD'], { cwd: cloneDir, spawnFn: opts.spawnFn });
