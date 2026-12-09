@@ -14,7 +14,50 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { applyThemeOverlay, injectTokenInUrl } from '../theme-overlay.js';
+import { applyThemeOverlay, injectTokenInUrl, redactToken } from '../theme-overlay.js';
+
+describe('injectTokenInUrl — host allowlist', () => {
+  // The theme URL is admin-configurable; the token must never be
+  // attached to a host other than github.com.
+  const untouched = [
+    'https://evil.example/foo/bar.git',
+    'https://github.com.evil.example/foo/bar.git',
+    'https://evilgithub.com/foo/bar.git',
+    'https://gist.github.com/foo/bar.git',
+    'https://github.com@evil.example/foo/bar.git',
+    'https://github.com:8443/foo/bar.git',
+    'http://github.com/foo/bar.git',
+    'ssh://git@github.com/foo/bar.git',
+    'not a url',
+  ];
+  for (const url of untouched) {
+    it(`does not attach the token to ${url}`, () => {
+      const result = injectTokenInUrl(url, 'ghp_x');
+      expect(result).toBe(url);
+      expect(result).not.toContain('ghp_x');
+    });
+  }
+  it('matches the github.com host case-insensitively', () => {
+    expect(injectTokenInUrl('https://GitHub.com/foo/bar.git', 'ghp_x')).toBe(
+      'https://x-access-token:ghp_x@github.com/foo/bar.git',
+    );
+  });
+});
+
+describe('redactToken', () => {
+  it('removes the token from git stderr', () => {
+    const stderr = "fatal: unable to access 'https://x-access-token:ghp_x@github.com/foo/bar.git/'";
+    expect(redactToken(stderr, 'ghp_x')).not.toContain('ghp_x');
+  });
+  it('removes the percent-encoded form', () => {
+    expect(redactToken(`https://x-access-token:${encodeURIComponent('a/b+c')}@github.com/`, 'a/b+c')).not.toContain(
+      'a%2Fb%2Bc',
+    );
+  });
+  it('passes text through when there is no token', () => {
+    expect(redactToken('fatal: nope', undefined)).toBe('fatal: nope');
+  });
+});
 
 describe('injectTokenInUrl', () => {
   it('injects token into https github url', () => {
