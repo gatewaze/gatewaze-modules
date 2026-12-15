@@ -35,9 +35,12 @@ function lookupFrom(profile, { error = null, throws = false } = {}) {
 }
 
 /** Runs the gate once and reports whether the route would have run. */
-async function run(method, { token, profile = null, lookupOpts } = {}) {
+async function run(method, { token, cookie, profile = null, lookupOpts } = {}) {
   const gate = scraperWriteGate(() => null, lookupFrom(profile, lookupOpts));
-  const req = { method, headers: token ? { authorization: `Bearer ${token}` } : {} };
+  const headers = {};
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (cookie) headers.cookie = cookie;
+  const req = { method, headers };
   let status = 200;
   let body;
   const res = {
@@ -67,6 +70,14 @@ test('every write method is refused without a token', async () => {
     assert.equal(r.status, 401, m);
     assert.equal(typeof r.body.error, 'string', 'error is a string, as the admin UI expects');
   }
+});
+
+test('a valid admin session sent only as a cookie is refused (no CSRF path)', async () => {
+  const token = sign({ sub: USER, exp: future() });
+  const cookie = `sb-data-auth-token=${encodeURIComponent(JSON.stringify({ access_token: token }))}`;
+  const r = await run('POST', { cookie, profile: { role: 'admin', is_active: true } });
+  assert.equal(r.reached, false);
+  assert.equal(r.status, 401);
 });
 
 test('a forged or expired token is refused', async () => {

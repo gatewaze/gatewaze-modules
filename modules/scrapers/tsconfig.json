@@ -14,7 +14,8 @@
     "forceConsistentCasingInFileNames": true,
     "jsx": "react-jsx",
     "resolveJsonModule": true,
-    "isolatedModules": true
+    "isolatedModules": true,
+    "rewriteRelativeImportExtensions": true
   },
   "include": ["*.ts"]
 }

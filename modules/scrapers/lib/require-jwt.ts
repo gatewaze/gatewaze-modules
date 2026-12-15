@@ -61,27 +61,14 @@ function getJwtSecret(): string {
   return secret;
 }
 
+// Bearer header only. Unlike the events copy, this gate does not fall back to
+// an `sb-*-auth-token` cookie: a browser attaches cookies to cross-site form
+// posts, so a cookie session would make these state-changing routes
+// CSRF-able, and every caller (the admin SPA) already sends the bearer token.
 function extractToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     return authHeader.slice(7).trim();
-  }
-  const cookieHeader = req.headers.cookie;
-  if (cookieHeader) {
-    // Split into individual cookies and match the name with string ops — NOT a backtracking regex
-    // over the whole header (which CodeQL flags as polynomial ReDoS on the untrusted Cookie header).
-    for (const part of cookieHeader.split(';')) {
-      const eq = part.indexOf('=');
-      if (eq < 0) continue;
-      const name = part.slice(0, eq).trim();
-      if (!name.startsWith('sb-') || !name.endsWith('-auth-token')) continue;
-      try {
-        const parsed = JSON.parse(decodeURIComponent(part.slice(eq + 1).trim())) as { access_token?: string };
-        if (parsed.access_token) return parsed.access_token;
-      } catch {
-        // malformed cookie → keep scanning
-      }
-    }
   }
   return null;
 }
