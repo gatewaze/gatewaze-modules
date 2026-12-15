@@ -177,8 +177,42 @@ REVOKE ALL ON FUNCTION public.scrapers_update_job(integer, text, integer, intege
 GRANT EXECUTE ON FUNCTION public.scrapers_update_job(integer, text, integer, integer, integer, integer, text) TO authenticated, service_role;
 
 -- scrapers_insert_job_log is only called by the worker, with the service-role
--- key. 001 also left it without a search_path.
-ALTER FUNCTION public.scrapers_insert_job_log(integer, text, text, text, jsonb)
-  SET search_path = public, pg_temp;
+-- key. Like its siblings it checks the caller in the body as well as through
+-- its grants: a later DROP + CREATE resets the grants to Supabase's defaults,
+-- which include anon and authenticated (see 022), and the check still refuses
+-- them. 001 also left it without a search_path. Body otherwise identical to 001.
+CREATE OR REPLACE FUNCTION public.scrapers_insert_job_log(
+    p_job_id integer,
+    p_log_type text DEFAULT 'log',
+    p_log_level text DEFAULT 'info',
+    p_message text DEFAULT '',
+    p_metadata jsonb DEFAULT NULL
+) RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    new_id bigint;
+BEGIN
+    IF NOT (
+        current_setting('role', true) = 'service_role'
+        OR coalesce(
+            nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'role',
+            ''
+        ) = 'service_role'
+    ) THEN
+        RAISE EXCEPTION 'Service role required to write scraper job logs'
+            USING ERRCODE = '42501';
+    END IF;
+
+    INSERT INTO public.scrapers_job_logs (job_id, log_type, log_level, message, metadata)
+    VALUES (p_job_id, p_log_type, p_log_level, p_message, p_metadata)
+    RETURNING id INTO new_id;
+
+    RETURN new_id;
+END;
+$$;
+
 REVOKE ALL ON FUNCTION public.scrapers_insert_job_log(integer, text, text, text, jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.scrapers_insert_job_log(integer, text, text, text, jsonb) TO service_role;
