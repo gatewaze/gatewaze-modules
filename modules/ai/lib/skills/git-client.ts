@@ -46,6 +46,52 @@ export class GitError extends Error {
 }
 
 /**
+ * Mask the userinfo in any URL in `text` (`https://x-token:abc@host` →
+ * `https://***@host`). Git strips credentials from the URLs it prints in
+ * most messages, but the inherited insteadOf rewrite carries a token in
+ * its URL, so mask anything that slips through before it reaches a log.
+ */
+export function redactUrlCredentials(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi, '$1***@');
+}
+
+/** Upper bound on inherited GIT_CONFIG_* pairs, against a garbage count. */
+const MAX_INHERITED_GIT_CONFIG = 64;
+
+/**
+ * The GIT_CONFIG_COUNT / GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n> pairs
+ * from `source`, for git's minimal env.
+ *
+ * The container entrypoint (gatewaze docker/shared/git-auth.sh) supplies
+ * the module GitHub token as an `url.<token-url>.insteadOf` rewrite in
+ * these variables rather than in ~/.gitconfig, so it is never written to
+ * disk. A git child that does not inherit them gets no credentials and
+ * cannot clone a private repo.
+ *
+ * Returns {} when the count is missing or not a plain decimal integer.
+ * Pairs with a missing key or value are dropped, and the count is set to
+ * the number kept, so git never reads an index we did not copy.
+ */
+export function inheritedGitConfigEnv(source: NodeJS.ProcessEnv): Record<string, string> {
+  const raw = source.GIT_CONFIG_COUNT;
+  if (raw === undefined || !/^\d+$/.test(raw)) return {};
+  const count = Math.min(Number.parseInt(raw, 10), MAX_INHERITED_GIT_CONFIG);
+  const out: Record<string, string> = {};
+  let kept = 0;
+  for (let i = 0; i < count; i++) {
+    const key = source[`GIT_CONFIG_KEY_${i}`];
+    const value = source[`GIT_CONFIG_VALUE_${i}`];
+    if (key === undefined || value === undefined) continue;
+    out[`GIT_CONFIG_KEY_${kept}`] = key;
+    out[`GIT_CONFIG_VALUE_${kept}`] = value;
+    kept++;
+  }
+  if (kept === 0) return {};
+  out.GIT_CONFIG_COUNT = String(kept);
+  return out;
+}
+
+/**
  * Run a git command. Tokens go via a temp GIT_ASKPASS script — never
  * via argv or URL. On timeout, escalate SIGTERM → SIGKILL.
  */
@@ -54,8 +100,9 @@ export async function runGit(args: string[], opts: RunGitOptions): Promise<GitRu
 
   let askpassDir: string | null = null;
   const env: Record<string, string> = {
-    // Inherit minimal env. We never source ~/.gitconfig (avoids
-    // honouring per-user credential helpers / proxies).
+    // Minimal env rather than process.env. Note HOME is passed, so git
+    // still reads ~/.gitconfig; GIT_CONFIG_NOSYSTEM only skips
+    // /etc/gitconfig.
     PATH: process.env.PATH ?? '/usr/bin:/bin',
     HOME: process.env.HOME ?? '/tmp',
     // Defensive: never prompt on the terminal — if anything goes wrong
@@ -87,6 +134,12 @@ esac
     chmodSync(helperPath, 0o700);
     env.GIT_ASKPASS = helperPath;
     env.GW_AI_SKILLS_TOKEN = opts.authToken;
+  } else {
+    // No per-source token: fall back to the deployment's git config.
+    // Only here, because an insteadOf rewrite puts credentials in the
+    // URL and git would then never ask GIT_ASKPASS for the source's own
+    // token.
+    Object.assign(env, inheritedGitConfigEnv(process.env));
   }
 
   return await new Promise<GitRunResult>((resolve, reject) => {
@@ -130,7 +183,8 @@ esac
       if (askpassDir) cleanup(askpassDir);
 
       const stdout = Buffer.concat(stdoutChunks).toString('utf-8');
-      const stderr = Buffer.concat(stderrChunks).toString('utf-8');
+      // stderr ends up in sync_failed logs and GitError messages.
+      const stderr = redactUrlCredentials(Buffer.concat(stderrChunks).toString('utf-8'));
       const durationMs = Date.now() - start;
 
       if (killed) {
