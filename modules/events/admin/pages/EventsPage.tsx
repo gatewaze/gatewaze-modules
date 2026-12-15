@@ -229,9 +229,14 @@ export default function EventsPage() {
       // /api/scrapers/refresh-event. Note the /api prefix — the legacy
       // events page used getApiBaseUrl() which appends /api; here we
       // construct it explicitly because VITE_API_URL is the host root.
+      // The scrapers module requires a signed-in admin for this route.
+      const token = (await supabase.auth.getSession()).data.session?.access_token;
       const res = await fetch(`${apiBase}/api/scrapers/refresh-event`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ eventId: row.event_id, scraperName: row.scrapedBy, eventLink: row.eventLink }),
       });
       if (res.status === 404) {

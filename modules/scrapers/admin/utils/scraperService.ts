@@ -108,6 +108,19 @@ const getApiBase = () => {
   return baseUrl;
 };
 
+/**
+ * fetch() for this module's /api/scrapers routes, with the signed-in admin's
+ * Supabase session token attached. The api requires a signed-in admin for
+ * every route that changes state (see modules/scrapers/lib/admin-gate.ts).
+ */
+export async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  const headers = new Headers(init.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return fetch(url, { ...init, headers });
+}
+
 export class ScraperService {
   /**
    * Check if we're in a production environment
@@ -172,7 +185,7 @@ export class ScraperService {
    */
   static async startJob(jobId: number): Promise<{ success: boolean; error: any }> {
     try {
-      const response = await fetch(`${getApiBase()}/scrapers/${jobId}/start`, {
+      const response = await apiFetch(`${getApiBase()}/scrapers/${jobId}/start`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -285,7 +298,7 @@ export class ScraperService {
    */
   static async deleteScraper(scraperId: number): Promise<{ success: boolean; error: any }> {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/scrapers/${scraperId}`, { method: 'DELETE' });
+      const res = await apiFetch(`${getApiBaseUrl()}/scrapers/${scraperId}`, { method: 'DELETE' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.success === false) {
         return { success: false, error: body.error || `HTTP ${res.status}` };
@@ -305,7 +318,7 @@ export class ScraperService {
    */
   static async deleteJob(jobId: number): Promise<{ success: boolean; error: any }> {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/scrapers/jobs/${jobId}`, { method: 'DELETE' });
+      const res = await apiFetch(`${getApiBaseUrl()}/scrapers/jobs/${jobId}`, { method: 'DELETE' });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || body.success === false) {
         return { success: false, error: body.error || `HTTP ${res.status}` };
@@ -322,7 +335,7 @@ export class ScraperService {
    */
   static async deleteJobs(jobIds: number[]): Promise<{ success: boolean; error: any; deleted?: number }> {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/scrapers/jobs/bulk-delete`, {
+      const res = await apiFetch(`${getApiBaseUrl()}/scrapers/jobs/bulk-delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: jobIds }),
@@ -343,7 +356,7 @@ export class ScraperService {
    */
   static async deletePendingJobs(): Promise<{ success: boolean; error: any; deleted?: number }> {
     try {
-      const res = await fetch(`${getApiBaseUrl()}/scrapers/jobs/bulk-delete`, {
+      const res = await apiFetch(`${getApiBaseUrl()}/scrapers/jobs/bulk-delete`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'pending' }),
@@ -580,7 +593,7 @@ export class ScraperService {
    */
   static async getActiveJobs(): Promise<{ data: any[] | null; error: any }> {
     try {
-      const response = await fetch(`${getApiBase()}/scrapers/active`);
+      const response = await apiFetch(`${getApiBase()}/scrapers/active`);
       const data = await response.json();
 
       if (!response.ok) {
@@ -609,7 +622,7 @@ export class ScraperService {
    */
   static async stopJob(jobId: number): Promise<{ success: boolean; error: any }> {
     try {
-      const response = await fetch(`${getApiBase()}/scrapers/${jobId}/stop`, {
+      const response = await apiFetch(`${getApiBase()}/scrapers/${jobId}/stop`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
@@ -634,7 +647,7 @@ export class ScraperService {
    */
   static async getJobDetails(jobId: number): Promise<{ data: any | null; error: any }> {
     try {
-      const response = await fetch(`${getApiBase()}/scrapers/${jobId}/details`);
+      const response = await apiFetch(`${getApiBase()}/scrapers/${jobId}/details`);
       const data = await response.json();
 
       if (!response.ok) {
@@ -707,7 +720,7 @@ export class ScraperService {
   static async getHealth(): Promise<{ data: ScraperHealth | null; error: any }> {
     try {
       const apiBase = getApiBase();
-      const response = await fetch(`${apiBase}/scrapers/health`, {
+      const response = await apiFetch(`${apiBase}/scrapers/health`, {
         headers: { 'Content-Type': 'application/json' },
       });
       const result = await response.json();
@@ -728,7 +741,7 @@ export class ScraperService {
   ): Promise<{ data: VariantComparisonPair[] | null; error: any }> {
     try {
       const apiBase = getApiBase();
-      const response = await fetch(
+      const response = await apiFetch(
         `${apiBase}/scrapers/comparison?window_days=${windowDays}`,
         { headers: { 'Content-Type': 'application/json' } },
       );
@@ -747,7 +760,7 @@ export class ScraperService {
   static async retryJob(jobId: number): Promise<{ success: boolean; newJobId?: number; error: any }> {
     try {
       const apiBase = getApiBase();
-      const response = await fetch(`${apiBase}/scrapers/${jobId}/retry`, {
+      const response = await apiFetch(`${apiBase}/scrapers/${jobId}/retry`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
       });

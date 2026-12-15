@@ -7,7 +7,7 @@ const scrapersModule: GatewazeModule = {
   visibility: 'hidden',
   name: 'Scrapers',
   description: 'Configure and run web scraping jobs for event discovery and content aggregation',
-  version: '1.4.1',
+  version: '1.4.2',
   features: [
     'scrapers',
     'scrapers.manage',
@@ -86,6 +86,7 @@ const scrapersModule: GatewazeModule = {
     'migrations/022_create_job_metadata.sql',
     'migrations/023_job_logs_retention.sql',
     'migrations/024_prune_job_logs_index_plan.sql',
+    'migrations/025_admin_only_scraper_writes.sql',
   ],
 
   adminRoutes: [

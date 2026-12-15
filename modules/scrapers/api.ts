@@ -9,6 +9,8 @@ import type { Express, Request, Response } from 'express';
 import type { ModuleContext } from '@gatewaze/shared';
 import { createRequire } from 'module';
 import { join } from 'path';
+import { scraperWriteGate } from './lib/admin-gate.ts';
+import type { VerifyClient } from './lib/require-jwt.ts';
 
 let _supabase: any = null;
 let _queue: any = null;
@@ -123,8 +125,47 @@ export function rerunOptionsFromMetadata(scraperType: unknown, metadata: unknown
   return { source_ids: [...new Set(ids as string[])] };
 }
 
+/**
+ * Client used only to verify cloud (ES256) session tokens via auth.getUser.
+ * Prefers the anon key: the token being checked is untrusted and getUser needs
+ * no more than that. Falls back to the service-role key so a deployment with
+ * no anon key configured still verifies rather than failing shut.
+ */
+let _verifySupabase: any = null;
+function initVerifySupabase(projectRoot: string) {
+  if (_verifySupabase) return _verifySupabase;
+  const url = process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL;
+  const key =
+    process.env.SUPABASE_ANON_KEY ??
+    process.env.VITE_SUPABASE_ANON_KEY ??
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!url || !key) throw new Error('Missing SUPABASE_URL or a Supabase key for token verification');
+  const require = createRequire(join(projectRoot, 'packages', 'api', 'package.json'));
+  const { createClient } = require('@supabase/supabase-js');
+  _verifySupabase = createClient(url, key, { auth: { autoRefreshToken: false, persistSession: false } });
+  return _verifySupabase;
+}
+
 export function registerRoutes(app: Express, context?: ModuleContext) {
   const projectRoot = context?.projectRoot || process.cwd();
+
+  // Every write route below runs as service_role and so bypasses RLS. Require a
+  // signed-in admin for all of them. Registered first so it runs before any
+  // /api/scrapers route, including ones added later. See lib/admin-gate.ts.
+  app.use(
+    '/api/scrapers',
+    scraperWriteGate(
+      () => initVerifySupabase(projectRoot) as unknown as VerifyClient,
+      // admin_profiles is RLS-protected, so read the caller's own role with the
+      // service-role client.
+      async (userId: string) =>
+        initSupabase(projectRoot)
+          .from('admin_profiles')
+          .select('role, is_active')
+          .eq('user_id', userId)
+          .maybeSingle(),
+    ),
+  );
 
   // ── Refresh a single event from its source ───────────────────────────────
   //
