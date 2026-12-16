@@ -1,3 +1,4 @@
+import { apiFetch } from './scraperService';
 import { getApiBaseUrl } from '@/config/brands';
 
 export interface EventHost {
@@ -57,21 +58,21 @@ export const EventHostService = {
     if (params.offset !== undefined) qs.set('offset', String(params.offset));
     if (params.includeCompanies) qs.set('include_companies', '1');
 
-    const res = await fetch(`${apiBase()}/scrapers/hosts?${qs.toString()}`);
+    const res = await apiFetch(`${apiBase()}/scrapers/hosts?${qs.toString()}`);
     const body = await res.json();
     if (!body.success) return { data: null, error: body.error };
     return { data: body.hosts as EventHost[], error: null };
   },
 
   async get(id: string) {
-    const res = await fetch(`${apiBase()}/scrapers/hosts/${id}`);
+    const res = await apiFetch(`${apiBase()}/scrapers/hosts/${id}`);
     const body = await res.json();
     if (!body.success) return { data: null, error: body.error };
     return { data: { host: body.host as EventHost, events: body.events as HostEvent[] }, error: null };
   },
 
   async update(id: string, patch: Partial<EventHost>) {
-    const res = await fetch(`${apiBase()}/scrapers/hosts/${id}`, {
+    const res = await apiFetch(`${apiBase()}/scrapers/hosts/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),

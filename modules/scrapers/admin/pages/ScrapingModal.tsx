@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Modal, Button } from '@/components/ui';
+import { apiFetch } from '../utils/scraperService';
 import { getApiBaseUrl } from '@/config/brands';
 
 interface ScrapingModalProps {
@@ -85,7 +86,7 @@ export function ScrapingModal({ isOpen, onClose, jobIds, reconnectMode = false }
   const fetchHistoricalLogs = async (jobId: number): Promise<LogEntry[]> => {
     const apiBase = getApiBaseUrl();
     try {
-      const response = await fetch(`${apiBase}/scrapers/${jobId}/logs`);
+      const response = await apiFetch(`${apiBase}/scrapers/${jobId}/logs`);
       if (!response.ok) return [];
       return await response.json();
     } catch { return []; }
@@ -160,7 +161,7 @@ export function ScrapingModal({ isOpen, onClose, jobIds, reconnectMode = false }
     for (const jobId of jobIds) {
       try {
         if (!reconnectMode) {
-          const response = await fetch(`${apiBase}/scrapers/${jobId}/start`, {
+          const response = await apiFetch(`${apiBase}/scrapers/${jobId}/start`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' }
           });
           if (!response.ok) {
